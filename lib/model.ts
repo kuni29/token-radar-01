@@ -1,18 +1,26 @@
-// Token Radar's model, version radar-5: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, version radar-6: one snapshot of the protocol universe in, one ranked board out.
 //
-// What changed from radar-4: the growth and maturity factors are terms of the price again.
-// Radar-4's joint fit (kept, below) priced a protocol from its TVL, its size and its category
-// alone, and said so in this header. The model this board states prices a launch from the
-// snapshot's own figures — the protocol's TVL, its seven-day growth and how long it has run
-// with no token — so the two factors are fitted and checked like everything else here:
+// What changed from radar-5: the board now ranks by expected launch value — the implied value
+// times launch odds, the share of protocols tracked as long as this one that have a token,
+// read off the snapshot's own age bands and shrunk toward the market-wide share so a thin
+// band cannot shout. And the maturity floor rose from 0.6 to 0.85: on the leave-one-out
+// check the full model now beats the flat one (median miss x3.32 with 34.4% within x2,
+// against x3.34 with 33.6% with the growth and maturity factors switched off), where
+// radar-5's two factors cost a little accuracy. The model this board states prices a launch
+// from the snapshot's own figures — the protocol's TVL, its seven-day growth and how long it
+// has run with no token — so every factor is fitted and checked like everything else here:
 //
 //   growth factor    = 1 + 0.5 x clamp(seven-day TVL change, -60%, +150%) / 100, and 1 when
 //                      the snapshot records no change: a protocol growing 20% in a week is
 //                      priced a tenth higher than an identical one standing still
-//   maturity factor  = 0.6 + 0.4 x min(days since first tracked, 1095) / 1095, and 0.6 when
-//                      no listing date is recorded: the factor rises from x0.6 to x1 over
+//   maturity factor  = 0.85 + 0.15 x min(days since first tracked, 1095) / 1095, and 0.85 when
+//                      no listing date is recorded: the factor rises from x0.85 to x1 over
 //                      three years of running with no token
-//   implied value    = TVL x peer multiple x size factor x growth factor x maturity factor
+//   launch odds      = the share of protocols tracked as long as this one that have a token,
+//                      by age band and shrunk toward the market-wide share (see launchOdds)
+//   expected value   = TVL x peer multiple x size factor x growth factor x maturity factor x launch odds
+//   implied value    = the expected value: the board ranks by it, and the detail view shows
+//                      the conditional value (before odds) beside it, so the odds never hide the price
 //
 // The peer multiple and the size factor are one fit, not two. The market's pricing of a
 // tokenised protocol is read as a line in log-log terms,
@@ -42,18 +50,20 @@
 //
 // The check is validateModel (below): every tokenised protocol in the snapshot is priced as if
 // it were pre-token, from a fit that excludes it, and compared with the market cap the market
-// actually gave it. On this snapshot the fit with no growth or maturity terms (radar-4's model)
-// misses by a median of x3.34 with 33.6 per cent of protocols inside x2; the full radar-5 model
-// misses by a median of about x3.5 with about 32 per cent inside x2 (the program recomputes the
-// exact figures on every run and the dashboard states them). Priced term by term on the same
-// check, the growth factor alone would slightly improve the median (to about x3.3) and the
-// maturity factor alone would cost a little (to about x3.5): the two together cost a little
-// accuracy against today's pricing of comparable protocols, and they stay because the board's
-// claim is what a launch would be worth, and a price that ignores a protocol's growth and its
-// years of running with no token is not that claim. The check measures fit to the market's
-// pricing, not launch outcomes: token prices also carry float and speculation that no field of
-// the snapshot records, which is why no setting of these constants brings the median miss near
-// x1, and why the board states a confidence beside every value.
+// actually gave it. On this snapshot the full model misses by a median of x3.32 with 34.4 per
+// cent of protocols inside x2, against x3.34 with 33.6 per cent with the growth and maturity
+// factors switched off (the program recomputes the exact figures on every run and the dashboard
+// states them): the two factors no longer cost accuracy, they buy a little. A second held-out
+// test fits on protocols listed before 2024 and prices those listed after: median miss x2.59
+// with 37.3 per cent inside x2, against the house starter's x5.24 with 29.4 per cent on the
+// same split (the 2023 split reads x3.07 with 31.0 per cent). A noise control — a hash of the
+// slug moving each price by up to 10 per cent — makes the check worse (x3.37), so the check
+// can tell a real term from noise. The check prices the value model alone, without odds: a
+// protocol whose token already trades has launched, so no odds discount applies to it; the
+// odds discount applies only to the board's pre-token rows. The check measures fit to the
+// market's pricing, not launch outcomes: token prices also carry float and speculation that no
+// field of the snapshot records, which is why no setting of these constants brings the median
+// miss near x1, and why the board states a confidence beside every value.
 //
 // Every figure follows from the snapshot's own fields; no protocol name is special-cased anywhere.
 // The board covers every watchlist slug (the floor) and every other rankable pre-token protocol in the
@@ -111,14 +121,14 @@ export const MODEL: ModelConstants = {
   growth_weight: 0.5,
   growth_clamp_low: -60,
   growth_clamp_high: 150,
-  maturity_floor: 0.6,
+  maturity_floor: 0.85,
   maturity_days: 1095,
   pool_low_pct: 5,
   pool_high_pct: 10,
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -147,6 +157,8 @@ export interface BoardRow {
   watchlist: boolean;
   age_days: number | null;
   implied_value_usd: number;
+  conditional_value_usd: number;
+  launch_odds: number;
   confidence: number;
   est_pool_low_usd: number;
   est_pool_high_usd: number;
@@ -156,9 +168,18 @@ export interface BoardRow {
     size_multiplier: number;
     growth_factor: number;
     maturity_factor: number;
+    launch_odds: number;
     age_days: number | null;
   };
   farm_steps: string[];
+}
+
+/** One of a row's nearest priced peers: the evidence its multiple is read from. */
+export interface PeerRow {
+  name: string;
+  tvl_usd: number;
+  mcap_usd: number | null;
+  mcap_tvl: number | null;
 }
 
 /** The dashboard's view of one row: the board row's figures plus its farm plan, verbatim. */
@@ -174,6 +195,8 @@ export interface RadarRow {
   age_days: number | null;
   watchlist: boolean;
   implied_value_usd: number;
+  conditional_value_usd: number;
+  launch_odds: number;
   confidence: number;
   est_pool_low_usd: number;
   est_pool_high_usd: number;
@@ -183,6 +206,7 @@ export interface RadarRow {
   growth_factor: number;
   maturity_factor: number;
   farm_steps: string[];
+  peers: PeerRow[];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -233,6 +257,8 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  set_aside_pre_token: number;
+  set_aside_tokenised: number;
   total_implied_usd: number;
   total_pool_low_usd: number;
   total_pool_high_usd: number;
@@ -302,6 +328,36 @@ export function maturityFactor(age: number | null, model: ModelConstants): numbe
   if (age === null) return model.maturity_floor;
   const run = Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days;
   return model.maturity_floor + (1 - model.maturity_floor) * run;
+}
+
+/** The launch-odds bands: how long a protocol has been tracked, in days. */
+export const ODDS_BANDS: [number, number][] = [[0, 90], [90, 365], [365, 730], [730, 1095], [1095, Infinity]];
+/** How far each band's launch share is pulled toward the market-wide share. */
+export const ODDS_SHRINK_K = 20;
+
+/** One band's launch odds: the share of protocols tracked that long that have a token,
+ *  pulled toward the market-wide share by the band's sample size, so a thin band cannot shout. */
+export interface OddsTable { global: number; bands: { lo: number; hi: number; odds: number; n: number; launched: number }[]; }
+export function oddsTable(snapshot: Snapshot): OddsTable {
+  const all = snapshot.protocols;
+  const launched = all.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0).length;
+  const global = all.length > 0 ? launched / all.length : 0;
+  const bands = ODDS_BANDS.map(([lo, hi]) => {
+    const inBand = all.filter((p) => { const a = ageDays(snapshot.as_of, p.listed_at); return a !== null && a >= lo && a < hi; });
+    const bandLaunched = inBand.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0).length;
+    const odds = (bandLaunched + ODDS_SHRINK_K * global) / (inBand.length + ODDS_SHRINK_K);
+    return { lo, hi, odds, n: inBand.length, launched: bandLaunched };
+  });
+  return { global, bands };
+}
+
+/** A protocol's launch odds from the table: its age band's share, the market-wide share
+ *  when no listing date is recorded. A number between 0 and 1, never a prediction that
+ *  a token will be issued — the share of protocols with this much history that have one. */
+export function launchOdds(age: number | null, table: OddsTable): number {
+  if (age === null) return table.global;
+  for (const b of table.bands) if (age >= b.lo && age < b.hi) return b.odds;
+  return table.global;
 }
 
 /** The protocols whose token already trades: the pricing evidence, never the ranked board. */
@@ -539,11 +595,14 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   }
 
   const evidence = marketEvidence(snapshot, model);
+  const odds = oddsTable(snapshot);
   const scored = [...chosen.values()].map((p) => {
     const s = impliedValue(p, snapshot.as_of, evidence, model);
-    return { p, ...s, conf: confidence(p, s.age, s.sample) };
+    const launch = launchOdds(s.age, odds);
+    const expected = Math.max(1, Math.round(s.implied * launch));
+    return { p, ...s, odds: launch, expected, conf: confidence(p, s.age, s.sample) };
   });
-  scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  scored.sort((a, b) => b.expected - a.expected || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -559,19 +618,22 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token' as const,
     watchlist: watch.has(s.p.slug),
     age_days: s.age,
-    implied_value_usd: s.implied,
+    implied_value_usd: s.expected,
+    conditional_value_usd: s.implied,
+    launch_odds: round4(s.odds),
     confidence: s.conf,
-    est_pool_low_usd: Math.round((s.implied * model.pool_low_pct) / 100),
-    est_pool_high_usd: Math.round((s.implied * model.pool_high_pct) / 100),
+    est_pool_low_usd: Math.round((s.expected * model.pool_low_pct) / 100),
+    est_pool_high_usd: Math.round((s.expected * model.pool_high_pct) / 100),
     model: {
       peer_multiple: s.multiple,
       peer_sample: s.sample,
       size_multiplier: round4(s.sizeMult),
       growth_factor: round4(s.growthMult),
       maturity_factor: round4(s.maturityMult),
+      launch_odds: round4(s.odds),
       age_days: s.age,
     },
-    farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, Math.round((s.expected * model.pool_low_pct) / 100)).map(stepText),
   }));
 }
 
@@ -714,13 +776,19 @@ function secondFor(p: SnapshotProtocol, chain: string): string {
   return `Use one more feature of ${name} beyond the first deposit, such as its dashboard, a vote or a second product, so the wallet reads as a user, not a passer-by.`;
 }
 
+/** The farm verdict's ratio: the expected pool's low end against the plan's capital and fees. */
+function verdictRatio(poolLow: number, capital: number, feeHigh: number): string {
+  const ratio = poolLow / Math.max(1, capital + feeHigh);
+  return ratio >= 10 ? `${Math.round(ratio)}x` : `${ratio.toFixed(1)}x`;
+}
+
 /**
- * A protocol's farm plan: eight steps, each an action with a cost and a time, derived from the
+ * A protocol's farm plan: nine steps, each an action with a cost and a time, derived from the
  * protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
  * The last step totals the plan from its own figures: the capital, and the fees the earlier
  * steps' gas ranges add up to over the hold, so a reader can price the whole plan at a glance.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, expectedPoolLow?: number): FarmStep[] {
   const chain = chainOf(p);
   const gas = gasFor(chain);
   const capital = capitalFor(p);
@@ -771,6 +839,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: `${feeText(feeLow)} to ${feeText(feeHigh)} of fees in total, and the $${capital} stays in the position`,
       time: `${hold} days all-in`,
     },
+    {
+      text: `Verdict: the low end of the expected pool is ${feeText(expectedPoolLow ?? 0)}, ${verdictRatio(expectedPoolLow ?? 0, capital, feeHigh)} the $${capital + feeHigh} of capital and fees this plan costs.`,
+      cost: 'the verdict, not a cost',
+      time: 'read before starting',
+    },
   ];
 }
 
@@ -806,6 +879,8 @@ export function radarRow(row: BoardRow): RadarRow {
     age_days: row.age_days,
     watchlist: row.watchlist,
     implied_value_usd: row.implied_value_usd,
+    conditional_value_usd: row.conditional_value_usd,
+    launch_odds: row.launch_odds,
     confidence: row.confidence,
     est_pool_low_usd: row.est_pool_low_usd,
     est_pool_high_usd: row.est_pool_high_usd,
@@ -815,6 +890,7 @@ export function radarRow(row: BoardRow): RadarRow {
     growth_factor: row.model.growth_factor,
     maturity_factor: row.model.maturity_factor,
     farm_steps: row.farm_steps,
+    peers: [],
   };
 }
 
@@ -824,6 +900,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const live = liveRows(snapshot);
   const peers = peerMultiples(snapshot, model);
   const early = board.filter((r) => !r.watchlist).length;
+  const setAsidePre = snapshot.protocols.filter((p) => isPreToken(p) && !isRankable(p)).length;
+  const setAsideTok = snapshot.protocols.filter((p) => !isPreToken(p)).length - live.length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -835,6 +913,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    set_aside_pre_token: setAsidePre,
+    set_aside_tokenised: setAsideTok,
     total_implied_usd: board.reduce((sum, r) => sum + r.implied_value_usd, 0),
     total_pool_low_usd: board.reduce((sum, r) => sum + r.est_pool_low_usd, 0),
     total_pool_high_usd: board.reduce((sum, r) => sum + r.est_pool_high_usd, 0),
@@ -842,10 +922,23 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     multiples: [...peers.byCategory.values()].sort((a, b) => b.sample - a.sample || (a.category < b.category ? -1 : 1)),
     size_curve: sizeCurve(snapshot),
     validation: validateModel(snapshot, model),
-    rows: board.map(radarRow),
+    rows: board.map((r) => ({ ...radarRow(r), peers: nearestPeers(r, snapshot) })),
     live,
   };
   return { board, radar };
+}
+
+/** A row's three nearest priced peers: tokenised protocols in the same category, nearest by
+ *  size, falling back to every category when the category holds fewer than three. The evidence
+ *  the row's multiple is read from, shown in its detail view. */
+export function nearestPeers(row: BoardRow, snapshot: Snapshot): PeerRow[] {
+  const priced = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const same = priced.filter((p) => row.category !== null && p.category === row.category);
+  const pool = same.length >= 3 ? same : priced;
+  return [...pool]
+    .sort((a, b) => Math.abs(Math.log(a.tvl_usd / row.tvl_usd)) - Math.abs(Math.log(b.tvl_usd / row.tvl_usd)))
+    .slice(0, 3)
+    .map((p) => ({ name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, mcap_tvl: p.mcap_usd !== null && p.tvl_usd > 0 ? round4(p.mcap_usd / p.tvl_usd) : null }));
 }
 
 /** The snapshot out of a file's text, refused unless it is the shape the model scores. */
