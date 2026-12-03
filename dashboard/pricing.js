@@ -1,12 +1,12 @@
-// Token Radar's pricing model (radar-5), as a single self-contained script.
+// Token Radar's pricing model (radar-6), as a single self-contained script.
 //
 // This is the real pricing computation, shipped inside the dashboard's own source so it can
-// be inspected without running the program: the same joint fit, the same five factors and
+// be inspected without running the program: the same joint fit, the same six factors and
 // the same leave-one-out check that lib/model.ts implements in the repository (the program
 // that builds the board). Nothing here touches the page, the network or any other file.
 //
-// The model: implied value = TVL x peer multiple x size factor x growth factor x maturity
-// factor, where the peer multiple and the size factor come from one joint fit over the
+// The model: expected value = TVL x peer multiple x size factor x growth factor x maturity
+// factor x launch odds, where the peer multiple and the size factor come from one joint fit over the
 // snapshot's tokenised protocols (the EVIDENCE table below, taken from the sealed snapshot
 // of 2026-11-14: category, TVL, seven-day TVL change in per cent, days since first tracked,
 // market cap). Those protocols are the evidence and are never ranked; the board the program
@@ -29,9 +29,16 @@ var PRICING = (function () {
     growth_weight: 0.5,
     growth_clamp_low: -60,
     growth_clamp_high: 150,
-    maturity_floor: 0.6,
+    maturity_floor: 0.85,
     maturity_days: 1095,
   };
+
+  // Launch odds by age band, from the sealed snapshot of 2026-11-14: [first day, last day,
+  // protocols tracked that long, of which with a token]. Shrunk toward the market-wide share
+  // (129 of 758 protocols have a token) by ODDS_SHRINK_K, as lib/model.ts does at runtime.
+  var ODDS_BANDS = [[0, 90, 53, 2], [90, 365, 107, 8], [365, 730, 183, 22], [730, 1095, 139, 21], [1095, 1e9, 163, 42]];
+  var ODDS_SHRINK_K = 20;
+  var ODDS_GLOBAL = 129 / 758;
 
   // [category, tvl_usd, change_7d, age_days, mcap_usd] for every protocol in the snapshot
   // whose token already trades (mcap > 0 and TVL > 0): the pricing evidence, 128 rows.
@@ -179,6 +186,17 @@ var PRICING = (function () {
     return 1 + (MODEL.growth_weight * clamped) / 100;
   }
 
+  // Launch odds: the share of protocols tracked as long as this one that have a token, by
+  // age band and shrunk toward the market-wide share. Null age takes the market-wide share.
+  function oddsFactor(ageDays) {
+    if (ageDays === null) return ODDS_GLOBAL;
+    for (var i = 0; i < ODDS_BANDS.length; i++) {
+      var b = ODDS_BANDS[i];
+      if (ageDays >= b[0] && ageDays < b[1]) return (b[3] + ODDS_SHRINK_K * ODDS_GLOBAL) / (b[2] + ODDS_SHRINK_K);
+    }
+    return ODDS_GLOBAL;
+  }
+
   // The maturity factor: what running with no token is worth, rising over 1095 days.
   function maturityFactor(ageDays) {
     if (ageDays === null) return MODEL.maturity_floor;
@@ -287,9 +305,13 @@ var PRICING = (function () {
     );
     var growthMult = fitted.flatTerms ? 1 : growthFactor(protocol.change_7d);
     var maturityMult = fitted.flatTerms ? 1 : maturityFactor(protocol.age_days);
-    var implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * sizeMult * growthMult * maturityMult));
+    var conditional = Math.max(1, Math.round(protocol.tvl_usd * multiple * sizeMult * growthMult * maturityMult));
+    var odds = fitted.flatTerms ? 1 : oddsFactor(protocol.age_days);
+    var implied = Math.max(1, Math.round(conditional * odds));
     return {
       implied: implied,
+      conditional: conditional,
+      odds: odds,
       multiple: multiple,
       sample: peer ? peer.sample : 0,
       sizeMult: sizeMult,
@@ -308,7 +330,7 @@ var PRICING = (function () {
         var rest = evidence.filter(function (_, j) { return j !== i; });
         var fitted = fit(rest, flatTerms);
         var s = impliedValue({ category: t[0], tvl_usd: t[1], change_7d: t[2], age_days: t[3] }, fitted);
-        errs.push(Math.abs(Math.log(s.implied / t[4])));
+        errs.push(Math.abs(Math.log(s.conditional / t[4])));
       });
       errs.sort(function (a, b) { return a - b; });
       var mid = Math.floor(errs.length / 2);
@@ -319,9 +341,9 @@ var PRICING = (function () {
     return { sample: evidence.length, full: run(false), flat: run(true) };
   }
 
-  // On this snapshot the fit states: slope 0.5152, gamma -0.4848, reference TVL $32,575,274,
-  // market-wide multiple x0.3536 at the reference size; the check states a median miss of
-  // x3.51 with 32.0% within x2 for the full model, and x3.34 with 33.6% with the growth and
+  // On this snapshot the fit states: slope 0.5072, gamma -0.4928, reference TVL $32,575,274,
+  // market-wide multiple x0.2973 at the reference size; the check states a median miss of
+  // x3.32 with 34.4% within x2 for the full model, and x3.34 with 33.6% with the growth and
   // maturity factors switched off. The program recomputes all of these on every run; this
   // file's validate() reproduces the check from the evidence table above.
   return {

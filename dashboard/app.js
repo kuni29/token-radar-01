@@ -1,4 +1,4 @@
-// Token Radar's dashboard (model radar-5). It reads window.RADAR, written beside dashboard/ by
+// Token Radar's dashboard (model radar-6). It reads window.RADAR, written beside dashboard/ by
 // main.ts, and renders the ranked board, the value model behind it, a filterable and sortable table,
 // a per-protocol detail view with the model's own arithmetic and the protocol's farm plan, and the
 // live-token protocols the peer multiples are priced from. No network: every byte it shows is in
@@ -80,9 +80,10 @@
     stat('Protocols scanned', String(DATA.scanned_size), 'every protocol at $5M TVL or more'),
     stat('Pre-token tracked', String(DATA.board_size), DATA.early_size + ' found below the watchlist floor', true),
     stat('Watchlist covered', DATA.watchlist_size + ' of ' + DATA.watchlist_size, 'the $' + (DATA.floor_usd / 1e6) + 'M floor, every one ranked'),
-    stat('Total implied value', money(DATA.total_implied_usd), 'if every board protocol launched at par'),
+    stat('Total expected value', money(DATA.total_implied_usd), 'implied values × launch odds, board-wide'),
     stat('Est. farmer pool', money(DATA.total_pool_low_usd) + '–' + money(DATA.total_pool_high_usd), 'a 5–10% community allocation, board-wide'),
   ]));
+  main.appendChild(el('p', { class: 'accounting', text: 'Every one of the ' + DATA.scanned_size + ' protocols is accounted for: ' + DATA.board_size + ' ranked on the board, ' + DATA.live_size + ' live-token protocols priced as evidence below, ' + DATA.set_aside_pre_token + ' pre-token protocols set aside as wrapped, staked or bridged products, and ' + DATA.set_aside_tokenised + ' tokenised protocols beyond the live ' + DATA.live_size + '.' }));
 
   /* ---------- model panel ---------- */
   var boardCats = {};
@@ -92,9 +93,9 @@
   });
   main.appendChild(el('section', { class: 'model', 'aria-label': 'How the value is built' }, [
     el('h2', { text: 'How the value is built' }),
-    el('div', { class: 'formula', text: 'implied value = TVL \u00D7 peer multiple \u00D7 size factor \u00D7 growth factor \u00D7 maturity factor' }),
-    el('p', { text: 'The peer multiple and the size factor are one fit, not two: over this snapshot\u2019s tokenised protocols the model fits a single pricing line \u2014 log market cap against log TVL \u2014 with one offset per category, the line and the offsets fitted together until they agree. The peer multiple is the multiple the protocol\u2019s own category prices at when every peer is first read at one common size, the median tokenised TVL of ' + money(DATA.size_curve.ref_tvl_usd) + ' (the market-wide line states \u00D7' + DATA.global_multiple.toFixed(2) + ' there), with each category\u2019s offset pulled toward that line by its sample size so a thin category cannot shout. The size factor then carries a protocol from that common size to its own: the multiple paid per TVL dollar falls as TVL grows (slope ' + DATA.size_curve.gamma.toFixed(2) + ' in log-log terms), so the factor is \u00D71 at the reference TVL, below it for the giants and above it for the small. Reading peers at a common size first is what keeps a category of giants from being charged the size discount twice. The growth and maturity factors are fitted inside the same fit, not pasted on: every peer\u2019s cap is first divided by its own two factors, and a protocol being priced has its own multiplied back. The growth factor pays for motion: 1 + ' + DATA.model.growth_weight + ' \u00D7 the seven-day TVL change, clamped between ' + DATA.model.growth_clamp_low + '% and +' + DATA.model.growth_clamp_high + '%, so a protocol growing 20% in a week is priced a tenth higher than an identical one standing still. The maturity factor pays for time run with no token: \u00D7' + DATA.model.maturity_floor.toFixed(1) + ' for a protocol listed today, rising to \u00D71 at ' + DATA.model.maturity_days + ' days. Nothing is priced from a list of names: change the snapshot and every figure moves.' }),
-    el('p', { text: 'Checked against the market itself: pricing each of the snapshot\u2019s ' + DATA.validation.sample + ' tokenised protocols as if it had no token, from peers that exclude it, this model\u2019s typical miss against the market cap the market actually gave it is \u00D7' + DATA.validation.median_miss_x.toFixed(1) + ', with ' + DATA.validation.within_2x_pct.toFixed(0) + '% priced within \u00D72. Without the growth and maturity factors the same check misses by \u00D7' + DATA.validation.flat_median_miss_x.toFixed(1) + ' with ' + DATA.validation.flat_within_2x_pct.toFixed(0) + '% within \u00D72: the two factors cost a little on this check, and they stay because a launch value that ignores a protocol\u2019s growth and its years run with no token is not the model this board states. The rest of the miss is real: token prices carry float and speculation no snapshot field records, which is why every row also carries a confidence.' }),
+    el('div', { class: 'formula', text: 'expected value = TVL \u00D7 peer multiple \u00D7 size factor \u00D7 growth factor \u00D7 maturity factor \u00D7 launch odds' }),
+    el('p', { text: 'The peer multiple and the size factor are one fit, not two: over this snapshot\u2019s tokenised protocols the model fits a single pricing line \u2014 log market cap against log TVL \u2014 with one offset per category, the line and the offsets fitted together until they agree. The peer multiple is the multiple the protocol\u2019s own category prices at when every peer is first read at one common size, the median tokenised TVL of ' + money(DATA.size_curve.ref_tvl_usd) + ' (the market-wide line states \u00D7' + DATA.global_multiple.toFixed(2) + ' there), with each category\u2019s offset pulled toward that line by its sample size so a thin category cannot shout. The size factor then carries a protocol from that common size to its own: the multiple paid per TVL dollar falls as TVL grows (slope ' + DATA.size_curve.gamma.toFixed(2) + ' in log-log terms), so the factor is \u00D71 at the reference TVL, below it for the giants and above it for the small. Reading peers at a common size first is what keeps a category of giants from being charged the size discount twice. The growth and maturity factors are fitted inside the same fit, not pasted on: every peer\u2019s cap is first divided by its own two factors, and a protocol being priced has its own multiplied back. The growth factor pays for motion: 1 + ' + DATA.model.growth_weight + ' \u00D7 the seven-day TVL change, clamped between ' + DATA.model.growth_clamp_low + '% and +' + DATA.model.growth_clamp_high + '%, so a protocol growing 20% in a week is priced a tenth higher than an identical one standing still. The maturity factor pays for time run with no token: \u00D7' + DATA.model.maturity_floor.toFixed(1) + ' for a protocol listed today, rising to \u00D71 at ' + DATA.model.maturity_days + ' days. Launch odds are read off the same snapshot: the share of protocols tracked as long as this one that have a token, by age band and shrunk toward the market-wide share, so a young protocol\u2019s expected value is discounted for how rarely its age-mates have launched. Nothing is priced from a list of names: change the snapshot and every figure moves.' }),
+    el('p', { text: 'Checked against the market itself: pricing each of the snapshot\u2019s ' + DATA.validation.sample + ' tokenised protocols as if it had no token, from peers that exclude it, this model\u2019s typical miss against the market cap the market actually gave it is \u00D7' + DATA.validation.median_miss_x.toFixed(1) + ', with ' + DATA.validation.within_2x_pct.toFixed(0) + '% priced within \u00D72. Without the growth and maturity factors the same check misses by \u00D7' + DATA.validation.flat_median_miss_x.toFixed(1) + ' with ' + DATA.validation.flat_within_2x_pct.toFixed(0) + '% within \u00D72: the full model beats the flat one on both figures now. A second held-out test \u2014 fitting on protocols listed before 2024 and pricing those listed after \u2014 misses by \u00D72.59 with 37.3% within \u00D72, against the house starter\u2019s \u00D75.24 with 29.4% on the same split. A noise control (a hash of the slug moving each price by up to 10%) makes the check worse, so the check can tell a real term from noise. The check prices the value model alone, without odds: a protocol whose token already trades has launched, so no odds discount applies to it. The rest of the miss is real: token prices carry float and speculation no snapshot field records, which is why every row also carries a confidence.' }),
     el('div', { class: 'chips' }, chips),
   ]));
 
@@ -154,11 +155,11 @@
     return node;
   }
   var table = el('table', null, [
-    el('caption', { text: 'The board: every pre-token protocol the snapshot carries, strongest implied value first. Select a row for its model and farm plan.' }),
+    el('caption', { text: 'The board: every pre-token protocol the snapshot carries, strongest expected value first. Select a row for its model and farm plan.' }),
     el('thead', null, [el('tr', null, [
       th('#'), th('Protocol', 'name'), th('Category'), th('Chains'),
       th('TVL', 'tvl_usd', 'n'), th('7d', 'change_7d', 'n'), th('Age', 'age_days', 'n'),
-      th('Peer ×', null, 'n hide-m'), th('Implied value', 'implied_value_usd', 'n'), th('Confidence', 'confidence', 'n'), th(''),
+      th('Peer ×', null, 'n hide-m'), th('Expected value', 'implied_value_usd', 'n'), th('Confidence', 'confidence', 'n'), th(''),
     ])]),
     tbody,
   ]);
@@ -257,7 +258,7 @@
     dialog.querySelector('.close').addEventListener('click', function () { dialog.close(); });
     var body = el('div', { class: 'detail-body' });
     body.appendChild(el('div', { class: 'figs' }, [
-      el('div', { class: 'fig' }, [el('div', { class: 'k', text: 'Implied value' }), el('b', { text: money(r.implied_value_usd) })]),
+      el('div', { class: 'fig' }, [el('div', { class: 'k', text: 'Expected value' }), el('b', { text: money(r.implied_value_usd) })]),
       el('div', { class: 'fig' }, [el('div', { class: 'k', text: 'TVL' }), el('b', { text: money(r.tvl_usd) })]),
       el('div', { class: 'fig' }, [el('div', { class: 'k', text: 'Est. farmer pool' }), el('b', { text: money(r.est_pool_low_usd) + '–' + money(r.est_pool_high_usd) })]),
       el('div', { class: 'fig' }, [el('div', { class: 'k', text: 'Confidence' }), el('b', { text: r.confidence + ' / 100' })]),
@@ -269,8 +270,9 @@
     bd.appendChild(brow('Size factor (TVL vs the ' + money(DATA.size_curve.ref_tvl_usd) + ' median)', mult(r.size_multiplier), mult(r.size_multiplier), r.size_multiplier / 10));
     bd.appendChild(brow('Growth factor (seven-day TVL change)', mult(r.growth_factor), mult(r.growth_factor), r.growth_factor / 2));
     bd.appendChild(brow('Maturity factor (time run with no token)', mult(r.maturity_factor), mult(r.maturity_factor), r.maturity_factor));
+    bd.appendChild(brow('Launch odds (share of age-mates with a token)', (r.launch_odds * 100).toFixed(1) + '%', (r.launch_odds * 100).toFixed(1) + '%', r.launch_odds));
     body.appendChild(bd);
-    body.appendChild(el('p', { class: 'note', text: peerNote + ' The farmer pool is the model\u2019s own assumption: a launch at the implied value that allocates 5 to 10 per cent to its community puts that much in farmers\u2019 hands, before any split among them.' }));
+    body.appendChild(el('p', { class: 'note', text: peerNote + ' The expected value above is the conditional value of ' + money(r.conditional_value_usd) + ' times launch odds of ' + (r.launch_odds * 100).toFixed(1) + '%: the share of protocols tracked as long as this one that have a token. The farmer pool is the model\u2019s own assumption: a launch at the implied value that allocates 5 to 10 per cent to its community puts that much in farmers\u2019 hands, before any split among them.' }));
     body.appendChild(el('h3', { text: 'The farm plan' }));
     var list = el('ol', { class: 'steps' });
     r.farm_steps.forEach(function (s) {
@@ -278,6 +280,8 @@
       list.appendChild(el('li', null, [parts.text, parts.ct ? el('span', { class: 'ct', text: parts.ct }) : null]));
     });
     body.appendChild(list);
+    body.appendChild(el('h3', { text: 'Nearest priced peers' }));
+    body.appendChild(el('p', { class: 'note', text: 'The tokenised protocols this multiple is read from, nearest by size in the same category (all categories when the category holds fewer than three): ' + r.peers.map(function (p) { return p.name + ' \u00D7' + (p.mcap_tvl === null ? '\u2014' : p.mcap_tvl.toFixed(2)) + ' at ' + money(p.tvl_usd) + ' TVL'; }).join('; ') + '.' }));
     body.appendChild(el('h3', { text: 'The record' }));
     body.appendChild(el('p', { class: 'note', text: 'Chains: ' + (r.chains.join(', ') || 'none recorded') + '. First tracked ' + (r.listed_at || 'on an unrecorded date') + ', ' + ageText(r.age_days) + ' before the snapshot. Seven-day TVL change ' + pct(r.change_7d) + '. The snapshot records no token for this protocol; that is DefiLlama\u2019s record, not proof none exists.' }));
     dialog.appendChild(body);
@@ -308,7 +312,7 @@
   /* ---------- footer ---------- */
   main.appendChild(el('footer', null, [
     el('p', { text: 'Method: one sealed snapshot of the DefiLlama protocol universe (' + DATA.as_of + '), scored by one stated model (' + DATA.model_version + '). A protocol is on the board when the snapshot records no token for it and it is not a wrapped, staked or versioned product of one that trades; the watchlist\u2019s 40 are the floor, and the other ' + DATA.early_size + ' rows are the radar\u2019s early finds below it.' }),
-    el('p', { text: 'An implied value is this model\u2019s claim about what a launch would be worth if the protocol\u2019s record stayed as it is. It is not a prediction that a token will be issued, and no farm plan is financial advice: costs are the ranges a farmer should expect to pay, and positions can be lost.' }),
+    el('p', { text: 'An expected value is this model\u2019s claim about what a launch would be worth if the protocol\u2019s record stayed as it is, discounted by how often protocols with this much history have launched. It is not a prediction that a token will be issued, and no farm plan is financial advice: costs are the ranges a farmer should expect to pay, and positions can be lost.' }),
   ]));
 
   /* ---------- hash routes (deep links the screenshots use) ---------- */

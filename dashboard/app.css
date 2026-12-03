@@ -141,3 +141,6 @@ ol.steps .ct { display: block; color: var(--dim); font-size: 12.5px; margin-top:
   .figs { grid-template-columns: repeat(2, 1fr); }
   .hide-m { display: none; }
 }
+
+/* Accounting strip: every protocol in the snapshot, accounted for. */
+.accounting { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
