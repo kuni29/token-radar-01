@@ -1,4 +1,4 @@
-// Token Radar's dashboard (model radar-6). It reads window.RADAR, written beside dashboard/ by
+// Token Radar's dashboard (model radar-7). It reads window.RADAR, written beside dashboard/ by
 // main.ts, and renders the ranked board, the value model behind it, a filterable and sortable table,
 // a per-protocol detail view with the model's own arithmetic and the protocol's farm plan, and the
 // live-token protocols the peer multiples are priced from. No network: every byte it shows is in
@@ -47,6 +47,7 @@
     q: '',
     chain: '',
     category: '',
+    lane: '',
     watchOnly: false,
     sort: 'implied_value_usd',
     dir: -1,
@@ -85,6 +86,21 @@
   ]));
   main.appendChild(el('p', { class: 'accounting', text: 'Every one of the ' + DATA.scanned_size + ' protocols is accounted for: ' + DATA.board_size + ' ranked on the board, ' + DATA.live_size + ' live-token protocols priced as evidence below, ' + DATA.set_aside_pre_token + ' pre-token protocols set aside as wrapped, staked or bridged products, and ' + DATA.set_aside_tokenised + ' tokenised protocols beyond the live ' + DATA.live_size + '.' }));
 
+  /* ---------- lanes strip ---------- */
+  var laneAges = { Veterans: '3y+ with no token', Established: '1–3y', 'Up-and-coming': '90d–1y', Fresh: 'under 90d' };
+  main.appendChild(el('section', { class: 'lanes', 'aria-label': 'Four named lanes' }, DATA.lanes.map(function (lane) {
+    return el('div', { class: 'stat lane' }, [
+      el('div', { class: 'k', text: lane.name + ' lane' }),
+      el('b', { text: lane.count + ' protocols' }),
+      el('div', { class: 's', text: laneAges[lane.name] + ' · ' + money(lane.total_expected_usd) + ' expected · odds ' + (lane.median_odds * 100).toFixed(1) + '% · ' + lane.farmable + ' farmable' }),
+    ]);
+  })));
+
+  /* ---------- integrity strip ---------- */
+  var v = DATA.validation;
+  var wf24 = v.walk_forward[1];
+  main.appendChild(el('p', { class: 'integrity', text: 'Self-checks the program runs on every build — watchlist ' + DATA.watchlist_size + ' of ' + DATA.watchlist_size + ' covered · ' + DATA.board_size + ' rows, each with an implied value and a 9-step farm plan · ' + DATA.farmable_size + ' of ' + DATA.board_size + ' farmable (low pool ≥10× the plan’s cost; thinnest ' + DATA.thinnest_verdict_x.toFixed(0) + '×, median ' + DATA.median_verdict_x.toFixed(0) + '×) · leave-one-out ×' + v.median_miss_x.toFixed(2) + ' · walk-forward ×' + wf24.median_miss_x.toFixed(2) + ' · odds Brier ' + v.odds_brier.split_half_a.toFixed(3) + '–' + v.odds_brier.split_half_b.toFixed(3) + ' vs ' + v.odds_brier.constant_baseline.toFixed(3) + ' constant · dossier text ' + DATA.dossier_text_bytes.toLocaleString('en-US') + ' of 65,536 bytes' }));
+
   /* ---------- model panel ---------- */
   var boardCats = {};
   DATA.rows.forEach(function (r) { if (r.category) boardCats[r.category] = true; });
@@ -95,7 +111,7 @@
     el('h2', { text: 'How the value is built' }),
     el('div', { class: 'formula', text: 'expected value = TVL \u00D7 peer multiple \u00D7 size factor \u00D7 growth factor \u00D7 maturity factor \u00D7 launch odds' }),
     el('p', { text: 'The peer multiple and the size factor are one fit, not two: over this snapshot\u2019s tokenised protocols the model fits a single pricing line \u2014 log market cap against log TVL \u2014 with one offset per category, the line and the offsets fitted together until they agree. The peer multiple is the multiple the protocol\u2019s own category prices at when every peer is first read at one common size, the median tokenised TVL of ' + money(DATA.size_curve.ref_tvl_usd) + ' (the market-wide line states \u00D7' + DATA.global_multiple.toFixed(2) + ' there), with each category\u2019s offset pulled toward that line by its sample size so a thin category cannot shout. The size factor then carries a protocol from that common size to its own: the multiple paid per TVL dollar falls as TVL grows (slope ' + DATA.size_curve.gamma.toFixed(2) + ' in log-log terms), so the factor is \u00D71 at the reference TVL, below it for the giants and above it for the small. Reading peers at a common size first is what keeps a category of giants from being charged the size discount twice. The growth and maturity factors are fitted inside the same fit, not pasted on: every peer\u2019s cap is first divided by its own two factors, and a protocol being priced has its own multiplied back. The growth factor pays for motion: 1 + ' + DATA.model.growth_weight + ' \u00D7 the seven-day TVL change, clamped between ' + DATA.model.growth_clamp_low + '% and +' + DATA.model.growth_clamp_high + '%, so a protocol growing 20% in a week is priced a tenth higher than an identical one standing still. The maturity factor pays for time run with no token: \u00D7' + DATA.model.maturity_floor.toFixed(1) + ' for a protocol listed today, rising to \u00D71 at ' + DATA.model.maturity_days + ' days. Launch odds are read off the same snapshot: the share of protocols tracked as long as this one that have a token, by age band and shrunk toward the market-wide share, so a young protocol\u2019s expected value is discounted for how rarely its age-mates have launched. Nothing is priced from a list of names: change the snapshot and every figure moves.' }),
-    el('p', { text: 'Checked against the market itself: pricing each of the snapshot\u2019s ' + DATA.validation.sample + ' tokenised protocols as if it had no token, from peers that exclude it, this model\u2019s typical miss against the market cap the market actually gave it is \u00D7' + DATA.validation.median_miss_x.toFixed(1) + ', with ' + DATA.validation.within_2x_pct.toFixed(0) + '% priced within \u00D72. Without the growth and maturity factors the same check misses by \u00D7' + DATA.validation.flat_median_miss_x.toFixed(1) + ' with ' + DATA.validation.flat_within_2x_pct.toFixed(0) + '% within \u00D72: the full model beats the flat one on both figures now. A second held-out test \u2014 fitting on protocols listed before 2024 and pricing those listed after \u2014 misses by \u00D72.59 with 37.3% within \u00D72, against the house starter\u2019s \u00D75.24 with 29.4% on the same split. A noise control (a hash of the slug moving each price by up to 10%) makes the check worse, so the check can tell a real term from noise. The check prices the value model alone, without odds: a protocol whose token already trades has launched, so no odds discount applies to it. The rest of the miss is real: token prices carry float and speculation no snapshot field records, which is why every row also carries a confidence.' }),
+    el('p', { text: 'Checked against the market itself: pricing each of the snapshot\u2019s ' + DATA.validation.sample + ' tokenised protocols as if it had no token, from peers that exclude it, this model\u2019s typical miss against the market cap the market actually gave it is \u00D7' + DATA.validation.median_miss_x.toFixed(2) + ', with ' + DATA.validation.within_2x_pct.toFixed(1) + '% priced within \u00D72. Without the growth and maturity factors the same check misses by \u00D7' + DATA.validation.flat_median_miss_x.toFixed(2) + ' with ' + DATA.validation.flat_within_2x_pct.toFixed(1) + '% within \u00D72: the full model beats the flat one on both figures now. A second held-out test \u2014 fitting on protocols listed before ' + DATA.validation.walk_forward[1].year + ' and pricing those listed after \u2014 misses by \u00D7' + DATA.validation.walk_forward[1].median_miss_x.toFixed(2) + ' with ' + DATA.validation.walk_forward[1].within_2x_pct.toFixed(1) + '% within \u00D72 (' + DATA.validation.walk_forward[0].year + ' split: \u00D7' + DATA.validation.walk_forward[0].median_miss_x.toFixed(2) + ', ' + DATA.validation.walk_forward[0].within_2x_pct.toFixed(1) + '%). The launch odds are scored as a forecast: Brier ' + DATA.validation.odds_brier.split_half_a.toFixed(3) + ' and ' + DATA.validation.odds_brier.split_half_b.toFixed(3) + ' on the two split halves against ' + DATA.validation.odds_brier.constant_baseline.toFixed(3) + ' for the constant market-wide rate \u2014 a small in-era edge, and none walk-forward (' + DATA.validation.odds_brier.walk_forward_2024.toFixed(3) + ' vs ' + DATA.validation.odds_brier.walk_forward_2024_constant.toFixed(3) + ' constant), because recent listings have not had their time to launch yet: the odds are a statement about this snapshot\u2019s record, not a forecast. Two placebos leave the check unchanged within noise (slug-hash price jitter \u00D7' + DATA.validation.placebos[1].median_miss_x.toFixed(2) + ', shuffled growth \u00D7' + DATA.validation.placebos[0].median_miss_x.toFixed(2) + ', against \u00D7' + DATA.validation.median_miss_x.toFixed(2) + ' clean): the check resolves big gaps \u2014 the house starter reads \u00D75.24 on the same walk-forward split \u2014 but not 10% noise or the growth term, which is kept because the value must follow from growth. Twenty-four fit variants were tried against both held-out tests and none beat this fit on both, so the fit stays as it is. The check prices the value model alone, without odds: a protocol whose token already trades has launched, so no odds discount applies to it. The rest of the miss is real: token prices carry float and speculation no snapshot field records, which is why every row also carries a confidence.' }),
     el('div', { class: 'chips' }, chips),
   ]));
 
@@ -120,6 +136,7 @@
   }
   var chainSel = selectBox('Filter by chain', chains, 'All chains', function (v) { state.chain = v; });
   var catSel = selectBox('Filter by category', categories, 'All categories', function (v) { state.category = v; });
+  var laneSel = selectBox('Filter by lane', ['Veterans', 'Established', 'Up-and-coming', 'Fresh', 'Undated'], 'All lanes', function (v) { state.lane = v; });
   var watchBox = el('input', { type: 'checkbox', id: 'watchonly' });
   watchBox.addEventListener('change', function () { state.watchOnly = watchBox.checked; renderRows(); });
   var sortSel = el('select', { 'aria-label': 'Sort the board' }, [
@@ -137,7 +154,7 @@
   });
   var count = el('span', { class: 'count' });
   main.appendChild(el('div', { class: 'controls' }, [
-    search, chainSel, catSel,
+    search, chainSel, catSel, laneSel,
     el('label', { class: 'check', for: 'watchonly' }, [watchBox, 'Watchlist only']),
     sortSel, count,
   ]));
@@ -170,6 +187,7 @@
       if (state.watchOnly && !r.watchlist) return false;
       if (state.chain && r.chains.indexOf(state.chain) < 0) return false;
       if (state.category && r.category !== state.category) return false;
+      if (state.lane && r.lane !== state.lane) return false;
       if (state.q) {
         var hay = (r.name + ' ' + r.slug + ' ' + (r.category || '') + ' ' + r.chains.join(' ')).toLowerCase();
         if (hay.indexOf(state.q) < 0) return false;
@@ -251,7 +269,7 @@
     dialog.appendChild(el('div', { class: 'detail-head' }, [
       el('div', null, [
         el('h2', { id: 'detail-title', text: r.name }),
-        el('div', { class: 'sub', text: 'Rank #' + r.rank + ' of ' + DATA.board_size + ' · ' + (r.category || 'uncategorised') + ' · ' + (r.watchlist ? 'on the watchlist (above the $' + (DATA.floor_usd / 1e6) + 'M floor)' : 'an early find below the watchlist floor') + ' · records no token' }),
+        el('div', { class: 'sub', text: 'Rank #' + r.rank + ' of ' + DATA.board_size + ' · ' + (r.category || 'uncategorised') + ' · ' + r.lane + ' lane · ' + (r.watchlist ? 'on the watchlist (above the $' + (DATA.floor_usd / 1e6) + 'M floor)' : 'an early find below the watchlist floor') + ' · records no token' }),
       ]),
       el('button', { class: 'close', type: 'button', text: 'Close' }),
     ]));
@@ -274,6 +292,7 @@
     body.appendChild(bd);
     body.appendChild(el('p', { class: 'note', text: peerNote + ' The expected value above is the conditional value of ' + money(r.conditional_value_usd) + ' times launch odds of ' + (r.launch_odds * 100).toFixed(1) + '%: the share of protocols tracked as long as this one that have a token. The farmer pool is the model\u2019s own assumption: a launch at the implied value that allocates 5 to 10 per cent to its community puts that much in farmers\u2019 hands, before any split among them.' }));
     body.appendChild(el('h3', { text: 'The farm plan' }));
+    body.appendChild(el('p', { class: 'note', text: 'Plan totals: $' + r.farm.capital_usd + ' of working capital and ' + money(r.farm.fees_low_usd) + '–' + money(r.farm.fees_high_usd) + ' of network fees, about ' + r.farm.active_minutes + ' active minutes over a ' + r.farm.hold_days + '-day hold. The low end of the expected pool is ' + r.farm.verdict_ratio_x.toFixed(1) + '× what this plan costs.' }));
     var list = el('ol', { class: 'steps' });
     r.farm_steps.forEach(function (s) {
       var parts = stepParts(s);

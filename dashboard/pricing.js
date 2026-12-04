@@ -345,7 +345,9 @@ var PRICING = (function () {
   // market-wide multiple x0.2973 at the reference size; the check states a median miss of
   // x3.32 with 34.4% within x2 for the full model, and x3.34 with 33.6% with the growth and
   // maturity factors switched off. The program recomputes all of these on every run; this
-  // file's validate() reproduces the check from the evidence table above.
+  // file's validate() reproduces the check from the evidence table above. The launch odds'
+  // Brier score, the walk-forward splits and the placebo controls are computed the same way
+  // by the program (lib/model.ts) and stated in dashboard/model.md.
   return {
     MODEL: MODEL,
     EVIDENCE: EVIDENCE,

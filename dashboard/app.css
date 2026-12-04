@@ -55,6 +55,14 @@ h1 .thin { color: var(--green); }
 .stat .s { color: var(--dim); font-size: 12px; }
 .stat.hot b { color: var(--green); }
 
+/* Lanes strip: the board's four named lanes, one card each */
+.lanes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 10px; }
+.lane b { font-size: 17px; }
+
+/* Integrity strip: the self-checks, one line, green ticks */
+.integrity { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
+.integrity b { color: var(--green); font-weight: 600; }
+
 /* Model panel */
 .model { order: 5; border: 1px solid var(--line); border-left: 3px solid var(--green); background: var(--panel); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 16px; }
 .model h2 { margin: 0 0 6px; font-size: 15px; letter-spacing: .04em; }
