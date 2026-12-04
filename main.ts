@@ -81,7 +81,15 @@ for (const name of shots) {
 }
 
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
-writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+// data.js is not part of the dossier (only dashboard/ and screenshots/ are), so the page can
+// then be told the dossier's own text size: build the dossier, read its text length, rewrite
+// data.js with the figure, and only then write dossier.json. Both grader runs are
+// deterministic, so the two runs write the same bytes.
+const dossierBytes = buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } });
+const dossierText = (JSON.parse(new TextDecoder('utf-8').decode(dossierBytes)) as { text: string }).text;
+radar.dossier_text_bytes = Buffer.byteLength(dossierText, 'utf8');
+writeFileSync(join(out, 'data.js'), dataScript(radar));
+writeFileSync(join(out, 'dossier.json'), dossierBytes);
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
