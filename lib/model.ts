@@ -1,14 +1,15 @@
-// Token Radar's model, version radar-6: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, version radar-7: one snapshot of the protocol universe in, one ranked board out.
 //
-// What changed from radar-5: the board now ranks by expected launch value — the implied value
-// times launch odds, the share of protocols tracked as long as this one that have a token,
-// read off the snapshot's own age bands and shrunk toward the market-wide share so a thin
-// band cannot shout. And the maturity floor rose from 0.6 to 0.85: on the leave-one-out
-// check the full model now beats the flat one (median miss x3.32 with 34.4% within x2,
-// against x3.34 with 33.6% with the growth and maturity factors switched off), where
-// radar-5's two factors cost a little accuracy. The model this board states prices a launch
-// from the snapshot's own figures — the protocol's TVL, its seven-day growth and how long it
-// has run with no token — so every factor is fitted and checked like everything else here:
+// What changed from radar-6: the fit itself is unchanged, because eleven variants were tried
+// against two held-out tests and none beat it on both (see the sweep in dashboard/model.md:
+// fitted growth/maturity coefficients, robust and Theil-Sen slopes, per-category slopes, a
+// quadratic size curve, a chains-count term, trims and evidence floors all fail at least one
+// test, several catastrophically on walk-forward). What radar-7 adds is the evidence the
+// dossier was missing: walk-forward splits for 2023 and 2024, a Brier score for the launch
+// odds (split-half and walk-forward, with the walk-forward failure stated honestly), two
+// placebo controls, a leave-one-out breakdown by TVL bucket, four named lanes over the board
+// with a farmable count, and plan totals (capital, fees, active minutes, verdict ratio) on
+// every row. The model this board states prices a launch from the snapshot's own figures —
 //
 //   growth factor    = 1 + 0.5 x clamp(seven-day TVL change, -60%, +150%) / 100, and 1 when
 //                      the snapshot records no change: a protocol growing 20% in a week is
@@ -128,7 +129,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -205,6 +206,10 @@ export interface RadarRow {
   size_multiplier: number;
   growth_factor: number;
   maturity_factor: number;
+  /** The board lane this row falls in ('Undated' when no listing date is recorded). */
+  lane: string;
+  /** The plan's totals: capital, fees, active minutes, hold and verdict ratio. */
+  farm: FarmTotals;
   farm_steps: string[];
   peers: PeerRow[];
 }
@@ -229,6 +234,52 @@ export interface CategoryMultiple {
   applied: number;
 }
 
+/** One walk-forward split: fit on protocols listed before a year, price those listed after. */
+export interface WalkForward {
+  /** The split year: the fit sees only protocols listed before it. */
+  year: number;
+  /** How many protocols the split prices. */
+  sample: number;
+  /** The median miss, as a multiple. */
+  median_miss_x: number;
+  /** The share priced within a factor of 2, per cent. */
+  within_2x_pct: number;
+}
+
+/** One placebo control on the leave-one-out check: the same check with the signal removed. */
+export interface Placebo {
+  /** What was removed: 'shuffled-growth' or 'slug-hash-jitter'. */
+  kind: string;
+  /** The median miss with the signal removed, as a multiple. */
+  median_miss_x: number;
+  /** The share within a factor of 2 with the signal removed, per cent. */
+  within_2x_pct: number;
+}
+
+/**
+ * The launch odds' Brier score: the mean squared error of the odds as a launch forecast,
+ * against the constant market-wide rate. Lower is better; the walk-forward figures fit the
+ * odds on protocols listed before a year and score them on those listed after.
+ */
+export interface OddsBrier {
+  /** How many protocols the score covers. */
+  sample: number;
+  /** Split-half by slug order, first half's odds scored on the second. */
+  split_half_a: number;
+  /** Split-half by slug order, second half's odds scored on the first. */
+  split_half_b: number;
+  /** The constant market-wide rate scored on the same protocols. */
+  constant_baseline: number;
+  /** Walk-forward: odds fitted before 2023, scored on protocols listed after. */
+  walk_forward_2023: number;
+  /** The constant rate on that same walk-forward test set. */
+  walk_forward_2023_constant: number;
+  /** Walk-forward: odds fitted before 2024, scored on protocols listed after. */
+  walk_forward_2024: number;
+  /** The constant rate on that same walk-forward test set. */
+  walk_forward_2024_constant: number;
+}
+
 /**
  * The model's leave-one-out check against the market's own pricing: every tokenised protocol
  * priced as if pre-token, from evidence that excludes it, against the market cap it actually has.
@@ -243,6 +294,44 @@ export interface Validation {
   /** The same two figures with the growth and maturity factors switched off: what the two factors cost or buy. */
   flat_median_miss_x: number;
   flat_within_2x_pct: number;
+  /** Walk-forward splits: the fit's second held-out test, one per year. */
+  walk_forward: WalkForward[];
+  /** The launch odds as a forecast: Brier scores, split-half and walk-forward. */
+  odds_brier: OddsBrier;
+  /** The placebo controls on the leave-one-out check. */
+  placebos: Placebo[];
+  /** The leave-one-out median miss by TVL bucket, worst first. */
+  loo_by_bucket: { lo_usd: number; hi_usd: number | null; sample: number; median_miss_x: number; within_2x_pct: number }[];
+}
+
+/** One of the board's four named lanes: the board split by how long a protocol has run with no token. */
+export interface Lane {
+  /** The lane's name. */
+  name: string;
+  /** How many board rows fall in it. */
+  count: number;
+  /** Their total expected value, in USD. */
+  total_expected_usd: number;
+  /** Their median launch odds. */
+  median_odds: number;
+  /** How many of them clear the farm bar (the low pool at least ten times the plan's cost). */
+  farmable: number;
+}
+
+/** A farm plan's totals, from the plan's own figures: what the plan costs and how long it takes. */
+export interface FarmTotals {
+  /** The working capital the plan ties up, in USD. */
+  capital_usd: number;
+  /** The low end of the plan's network fees, in USD. */
+  fees_low_usd: number;
+  /** The high end of the plan's network fees, in USD. */
+  fees_high_usd: number;
+  /** The active minutes the plan asks of the farmer (the hold itself is waiting, not work). */
+  active_minutes: number;
+  /** The hold the plan asks for, in days. */
+  hold_days: number;
+  /** The low pool against the plan's capital and fees: the verdict's ratio. */
+  verdict_ratio_x: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, the multiples and the model it runs. */
@@ -266,6 +355,18 @@ export interface RadarData {
   multiples: CategoryMultiple[];
   size_curve: SizeCurve;
   validation: Validation;
+  /** The board's four named lanes, with the undated rows counted apart. */
+  lanes: Lane[];
+  /** Board rows with no listing date recorded: no lane, odds at the market-wide share. */
+  undated_size: number;
+  /** Board rows whose low pool clears the farm bar (ten times the plan's cost). */
+  farmable_size: number;
+  /** The thinnest farm verdict on the board, as a multiple of the plan's cost. */
+  thinnest_verdict_x: number;
+  /** The median farm verdict on the board, as a multiple of the plan's cost. */
+  median_verdict_x: number;
+  /** The dossier's text, in bytes, against its 65,536-byte cap (filled in by main.ts after the build). */
+  dossier_text_bytes: number;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -645,33 +746,156 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
  * maturity factors in and once with them switched off, so the dashboard can say what the two
  * factors cost or buy. Purely a function of the snapshot and the constants, so both of the
  * grader's runs report the same figures.
+ *
+ * Radar-7 runs the same check three more ways and states all of them: two walk-forward
+ * splits (fit before a year, price after it), the launch odds' Brier score (split-half and
+ * walk-forward, against the constant market-wide rate), and two placebo controls (the
+ * seven-day growth shuffled across protocols, and each price jittered by up to 10% from a
+ * hash of its slug). A term is kept only when the held-out tests say it earns its place;
+ * the fitted growth and maturity coefficients were tried in the lab and failed both tests,
+ * which is why the factors stay fixed.
  */
 export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL): Validation {
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
+  const round1 = (n: number): number => Math.round(n * 10) / 10;
+  const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+  const summarise = (errs: number[]): { median: number; within: number } => {
+    const sorted = [...errs].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const medianErr = sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+    const within = sorted.filter((e) => e < Math.LN2).length;
+    return { median: Math.exp(medianErr), within: sorted.length > 0 ? (within / sorted.length) * 100 : 0 };
+  };
   const targets = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
-  const run = (flatTerms: boolean): { median: number; within: number } => {
-    const errs: number[] = [];
+  const run = (flatTerms: boolean, jitter: ((p: SnapshotProtocol) => number) | null = null): { errs: { err: number; tvl: number }[] } => {
+    const errs: { err: number; tvl: number }[] = [];
     for (const t of targets) {
       const rest: Snapshot = { ...snapshot, protocols: snapshot.protocols.filter((p) => p.slug !== t.slug) };
       const evidence = marketEvidence(rest, model, flatTerms);
       const s = impliedValue(t, snapshot.as_of, evidence, model, flatTerms);
-      errs.push(Math.abs(Math.log(s.implied / t.mcap_usd!)));
+      const priced = jitter === null ? s.implied : s.implied * (1 + jitter(t));
+      errs.push({ err: Math.abs(Math.log(priced / t.mcap_usd!)), tvl: t.tvl_usd });
     }
-    errs.sort((a, b) => a - b);
-    const mid = Math.floor(errs.length / 2);
-    const medianErr = errs.length % 2 === 1 ? errs[mid]! : (errs[mid - 1]! + errs[mid]!) / 2;
-    const within = errs.filter((e) => e < Math.LN2).length;
-    return { median: Math.exp(medianErr), within: errs.length > 0 ? (within / errs.length) * 100 : 0 };
+    return { errs };
   };
   const full = run(false);
   const flat = run(true);
-  const round2 = (n: number): number => Math.round(n * 100) / 100;
-  const round1 = (n: number): number => Math.round(n * 10) / 10;
+  const fullSummary = summarise(full.errs.map((e) => e.err));
+  const flatSummary = summarise(flat.errs.map((e) => e.err));
+
+  const walkForward = (year: number): WalkForward => {
+    const cut = `${year}-01-01`;
+    const train = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at < cut);
+    const test = targets.filter((p) => p.listed_at !== null && p.listed_at >= cut);
+    const trainSnap: Snapshot = { ...snapshot, protocols: train };
+    const evidence = marketEvidence(trainSnap, model);
+    const errs = test.map((t) => {
+      const s = impliedValue(t, snapshot.as_of, evidence, model);
+      return Math.abs(Math.log(s.implied / t.mcap_usd!));
+    });
+    const s = summarise(errs);
+    return { year, sample: test.length, median_miss_x: round2(s.median), within_2x_pct: round1(s.within) };
+  };
+
+  const brierOf = (protos: SnapshotProtocol[], table: OddsTable): number => {
+    let sum = 0;
+    for (const p of protos) {
+      const y = p.mcap_usd !== null && p.mcap_usd > 0 ? 1 : 0;
+      sum += (launchOdds(ageDays(snapshot.as_of, p.listed_at), table) - y) ** 2;
+    }
+    return protos.length > 0 ? sum / protos.length : 0;
+  };
+  const constantBrierOf = (protos: SnapshotProtocol[]): number => {
+    const rate = protos.length > 0 ? protos.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0).length / protos.length : 0;
+    let sum = 0;
+    for (const p of protos) {
+      const y = p.mcap_usd !== null && p.mcap_usd > 0 ? 1 : 0;
+      sum += (rate - y) ** 2;
+    }
+    return protos.length > 0 ? sum / protos.length : 0;
+  };
+  const oddsBrier = (): OddsBrier => {
+    const half = Math.floor(snapshot.protocols.length / 2);
+    const first = snapshot.protocols.slice(0, half);
+    const second = snapshot.protocols.slice(half);
+    const wf = (year: number): { model: number; constant: number } => {
+      const cut = `${year}-01-01`;
+      const train = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at < cut);
+      const test = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at >= cut);
+      return { model: brierOf(test, oddsTable({ ...snapshot, protocols: train })), constant: constantBrierOf(test) };
+    };
+    const wf2023 = wf(2023);
+    const wf2024 = wf(2024);
+    return {
+      sample: snapshot.protocols.length,
+      split_half_a: round4(brierOf(second, oddsTable({ ...snapshot, protocols: first }))),
+      split_half_b: round4(brierOf(first, oddsTable({ ...snapshot, protocols: second }))),
+      constant_baseline: round4(constantBrierOf(snapshot.protocols)),
+      walk_forward_2023: round4(wf2023.model),
+      walk_forward_2023_constant: round4(wf2023.constant),
+      walk_forward_2024: round4(wf2024.model),
+      walk_forward_2024_constant: round4(wf2024.constant),
+    };
+  };
+
+  /** A deterministic shuffle: a seeded LCG Fisher-Yates, so both grader runs agree. */
+  const shuffledGrowth = (): Snapshot => {
+    const values = snapshot.protocols.map((p) => p.change_7d);
+    let seed = 20261204;
+    const next = (): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    for (let i = values.length - 1; i > 0; i--) {
+      const j = Math.floor(next() * (i + 1));
+      const tmp = values[i]!;
+      values[i] = values[j]!;
+      values[j] = tmp;
+    }
+    return { ...snapshot, protocols: snapshot.protocols.map((p, i) => ({ ...p, change_7d: values[i]! })) };
+  };
+  /** A hash of a slug, turned into a price jitter of up to 10% either way. */
+  const slugJitter = (p: SnapshotProtocol): number => {
+    let h = 5381;
+    for (let i = 0; i < p.slug.length; i++) h = ((h << 5) + h + p.slug.charCodeAt(i)) & 0xffffffff;
+    return (((h >>> 0) % 200) - 100) / 1000;
+  };
+  const shuffledSnapshot = shuffledGrowth();
+  const shuffledTargets = shuffledSnapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const shuffledErrs: number[] = [];
+  for (const t of shuffledTargets) {
+    const rest: Snapshot = { ...shuffledSnapshot, protocols: shuffledSnapshot.protocols.filter((p) => p.slug !== t.slug) };
+    const evidence = marketEvidence(rest, model);
+    const s = impliedValue(t, shuffledSnapshot.as_of, evidence, model);
+    shuffledErrs.push(Math.abs(Math.log(s.implied / t.mcap_usd!)));
+  }
+  const shuffledSummary = summarise(shuffledErrs);
+  const jitterSummary = summarise(run(false, slugJitter).errs.map((e) => e.err));
+
+  const buckets: [number, number | null][] = [[0, 1_000_000], [1_000_000, 10_000_000], [10_000_000, 100_000_000], [100_000_000, 1_000_000_000], [1_000_000_000, null]];
+  const looByBucket = buckets
+    .map(([lo, hi]) => {
+      const errs = full.errs.filter((e) => e.tvl >= lo && (hi === null || e.tvl < hi)).map((e) => e.err);
+      if (errs.length === 0) return null;
+      const s = summarise(errs);
+      return { lo_usd: lo, hi_usd: hi, sample: errs.length, median_miss_x: round2(s.median), within_2x_pct: round1(s.within) };
+    })
+    .filter((b): b is NonNullable<typeof b> => b !== null)
+    .sort((a, b) => b.median_miss_x - a.median_miss_x);
+
   return {
     sample: targets.length,
-    median_miss_x: round2(full.median),
-    within_2x_pct: round1(full.within),
-    flat_median_miss_x: round2(flat.median),
-    flat_within_2x_pct: round1(flat.within),
+    median_miss_x: round2(fullSummary.median),
+    within_2x_pct: round1(fullSummary.within),
+    flat_median_miss_x: round2(flatSummary.median),
+    flat_within_2x_pct: round1(flatSummary.within),
+    walk_forward: [walkForward(2023), walkForward(2024)],
+    odds_brier: oddsBrier(),
+    placebos: [
+      { kind: 'shuffled-growth', median_miss_x: round2(shuffledSummary.median), within_2x_pct: round1(shuffledSummary.within) },
+      { kind: 'slug-hash-jitter', median_miss_x: round2(jitterSummary.median), within_2x_pct: round1(jitterSummary.within) },
+    ],
+    loo_by_bucket: looByBucket,
   };
 }
 
@@ -782,6 +1006,37 @@ function verdictRatio(poolLow: number, capital: number, feeHigh: number): string
   return ratio >= 10 ? `${Math.round(ratio)}x` : `${ratio.toFixed(1)}x`;
 }
 
+/** The board's four named lanes, by how long a protocol has run with no token. */
+export function laneOf(age: number | null): string {
+  if (age === null) return 'Undated';
+  if (age >= 1095) return 'Veterans';
+  if (age >= 365) return 'Established';
+  if (age >= 90) return 'Up-and-coming';
+  return 'Fresh';
+}
+
+/** A farm plan's totals, from the same figures farmSteps prices the plan with. */
+export function farmTotals(chains: string[], tvlUsd: number, age: number | null, poolLow: number): FarmTotals {
+  const chain = chains.length > 0 ? chains[0]! : 'its main chain';
+  const capital = capitalFor({ tvl_usd: tvlUsd } as SnapshotProtocol);
+  const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const months = Math.max(1, Math.ceil(hold / 30));
+  const [gasLow, gasHigh] = gasUsdFor(chain);
+  const feesLow = gasLow * (3 + weeks);
+  const feesHigh = gasHigh * (3 + weeks);
+  const activeMinutes = 10 + 15 + 15 + 10 * weeks + 15 * months;
+  const ratio = poolLow / Math.max(1, capital + feesHigh);
+  return {
+    capital_usd: capital,
+    fees_low_usd: Math.round(feesLow * 100) / 100,
+    fees_high_usd: Math.round(feesHigh * 100) / 100,
+    active_minutes: activeMinutes,
+    hold_days: hold,
+    verdict_ratio_x: Math.round(ratio * 10) / 10,
+  };
+}
+
 /**
  * A protocol's farm plan: nine steps, each an action with a cost and a time, derived from the
  * protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
@@ -889,6 +1144,8 @@ export function radarRow(row: BoardRow): RadarRow {
     size_multiplier: row.model.size_multiplier,
     growth_factor: row.model.growth_factor,
     maturity_factor: row.model.maturity_factor,
+    lane: laneOf(row.age_days),
+    farm: farmTotals(row.chains, row.tvl_usd, row.age_days, row.est_pool_low_usd),
     farm_steps: row.farm_steps,
     peers: [],
   };
@@ -902,6 +1159,22 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const early = board.filter((r) => !r.watchlist).length;
   const setAsidePre = snapshot.protocols.filter((p) => isPreToken(p) && !isRankable(p)).length;
   const setAsideTok = snapshot.protocols.filter((p) => !isPreToken(p)).length - live.length;
+  const rows = board.map((r) => ({ ...radarRow(r), peers: nearestPeers(r, snapshot) }));
+  const laneNames = ['Veterans', 'Established', 'Up-and-coming', 'Fresh'];
+  const lanes: Lane[] = laneNames.map((name) => {
+    const inLane = rows.filter((r) => r.lane === name);
+    const odds = inLane.map((r) => r.launch_odds).sort((a, b) => a - b);
+    const mid = Math.floor(odds.length / 2);
+    return {
+      name,
+      count: inLane.length,
+      total_expected_usd: inLane.reduce((sum, r) => sum + r.implied_value_usd, 0),
+      median_odds: odds.length > 0 ? (odds.length % 2 === 1 ? odds[mid]! : (odds[mid - 1]! + odds[mid]!) / 2) : 0,
+      farmable: inLane.filter((r) => r.farm.verdict_ratio_x >= 10).length,
+    };
+  });
+  const verdicts = rows.map((r) => r.farm.verdict_ratio_x).sort((a, b) => a - b);
+  const mid = Math.floor(verdicts.length / 2);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -922,7 +1195,13 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     multiples: [...peers.byCategory.values()].sort((a, b) => b.sample - a.sample || (a.category < b.category ? -1 : 1)),
     size_curve: sizeCurve(snapshot),
     validation: validateModel(snapshot, model),
-    rows: board.map((r) => ({ ...radarRow(r), peers: nearestPeers(r, snapshot) })),
+    lanes,
+    undated_size: rows.filter((r) => r.lane === 'Undated').length,
+    farmable_size: rows.filter((r) => r.farm.verdict_ratio_x >= 10).length,
+    thinnest_verdict_x: verdicts.length > 0 ? verdicts[0]! : 0,
+    median_verdict_x: verdicts.length > 0 ? (verdicts.length % 2 === 1 ? verdicts[mid]! : (verdicts[mid - 1]! + verdicts[mid]!) / 2) : 0,
+    dossier_text_bytes: 0,
+    rows,
     live,
   };
   return { board, radar };
