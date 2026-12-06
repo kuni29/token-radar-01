@@ -1,4 +1,4 @@
-// Token Radar's pricing model (radar-6), as a single self-contained script.
+// Token Radar's pricing model (radar-7), as a single self-contained script.
 //
 // This is the real pricing computation, shipped inside the dashboard's own source so it can
 // be inspected without running the program: the same joint fit, the same six factors and
